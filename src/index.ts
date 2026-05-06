@@ -10,6 +10,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { registerCalculateTool } from "./tools/calculate.js";
+import { registerDiscoverTool } from "./tools/discover.js";
 import { registerFinanceTools } from "./tools/finance.js";
 import { registerStatisticsTools } from "./tools/statistics.js";
 import { registerUnitsTool } from "./tools/units.js";
@@ -21,13 +22,14 @@ async function main(): Promise<void> {
   });
 
   registerCalculateTool(server);
+  registerDiscoverTool(server);
   registerFinanceTools(server);
   registerStatisticsTools(server);
   registerUnitsTool(server);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("[math-mcp] connected via stdio (14 tools)");
+  console.error("[math-mcp] connected via stdio (15 tools)");
 }
 
 main().catch((err) => {

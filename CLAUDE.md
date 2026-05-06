@@ -1,9 +1,11 @@
 # Project: math-mcp
 
 A Claude plugin exposing math, finance, statistics, and unit
-conversions as **14 named MCP tools**. Excel-compatible TVM math is
+conversions as **15 named MCP tools**. Excel-compatible TVM math is
 the differentiator — LLMs routinely flip sign conventions when asked
-to write financial calcs from scratch.
+to write financial calcs from scratch. `list_functions` is the
+discovery tool that lets Claude browse the mathjs catalog before
+guessing inside `calculate`.
 
 Distributed as part of [QuinonesJacob/claude-plugins](https://github.com/QuinonesJacob/claude-plugins).
 
@@ -19,8 +21,9 @@ Distributed as part of [QuinonesJacob/claude-plugins](https://github.com/Quinone
 Claude (Code / Desktop / Cowork)  ──stdio──►  dist/index.js (bundled)
                                                   │
                                                   ▼
-                                              14 tools:
+                                              15 tools:
                                                 calculate
+                                                list_functions
                                                 finance_pmt / fv / pv / npv / irr / xirr / nper / rate
                                                 stats_summary / percentiles / correlation / linear_regression
                                                 convert_units
@@ -37,8 +40,9 @@ capability layer.
 - **MCP server entry** → `src/index.ts`. Registers all 14 tools and
   starts the stdio transport. **Don't put tool logic here.**
 - **mathjs instance** → `src/engine.ts`. One shared instance.
-  `calculate` and `convert_units` use it; finance and statistics
-  implement their own logic to match Excel/scipy conventions exactly.
+  `calculate`, `convert_units`, and `list_functions` use it; finance
+  and statistics implement their own logic to match Excel/scipy
+  conventions exactly.
 - **Tool implementations** → `src/tools/<category>.ts`. One file per
   category. Each exports a `register*Tools(server)` function called
   from `index.ts`.
@@ -92,7 +96,7 @@ users get the old behavior with no error.
 ```bash
 pnpm build
 node --check dist/index.js                     # syntax check
-timeout 2 node dist/index.js 2>&1 | head -3    # should print "[math-mcp] connected via stdio (14 tools)" then time out (server waiting for stdio)
+timeout 2 node dist/index.js 2>&1 | head -3    # should print "[math-mcp] connected via stdio (15 tools)" then time out (server waiting for stdio)
 ```
 
 For real tool-call testing, use the MCP Inspector or invoke through

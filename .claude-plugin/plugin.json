@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "math-mcp",
   "version": "0.1.0",
-  "description": "Math + finance MCP server. 14 named tools — Excel-compatible PMT/FV/PV/NPV/IRR/XIRR, statistics, unit conversion, and arbitrary expression evaluation. Tool-level descriptions guide Claude to pick the right operation deterministically.",
+  "description": "Math + finance MCP server. 15 named tools — Excel-compatible PMT/FV/PV/NPV/IRR/XIRR, statistics, unit conversion, arbitrary expression evaluation, and a list_functions discovery tool for browsing the underlying mathjs catalog. Tool-level descriptions guide Claude to pick the right operation deterministically.",
   "author": {
     "name": "Jacob Q",
     "url": "https://github.com/QuinonesJacob"

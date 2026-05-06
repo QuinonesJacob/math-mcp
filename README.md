@@ -1,7 +1,7 @@
 # math-mcp
 
 A Claude plugin that exposes math, statistics, finance, and unit
-conversions as **named MCP tools** — so Claude picks the right
+conversions as **15 named MCP tools** — so Claude picks the right
 operation from tool descriptions instead of writing expression strings
 or guessing at Python sign conventions.
 
@@ -9,7 +9,9 @@ The differentiator is the finance side: Excel-compatible
 **PMT / FV / PV / NPV / IRR / XIRR / NPER / RATE**, implemented from
 the documented TVM equation, with the right sign conventions baked in.
 LLMs routinely flip those signs when asked to write the calc from
-scratch.
+scratch. The `calculate` + `list_functions` pair covers everything
+else mathjs ships (~250 functions: matrices, sets, complex numbers,
+special functions, …).
 
 ## Install
 
@@ -31,11 +33,12 @@ the first session — no `pnpm install`, no compile step.
 
 ## Tools
 
-### Calculate (1)
+### Calculate + discovery (2)
 
 | Tool | Use it for |
 |---|---|
-| `calculate(expression, variables?)` | Arbitrary mathjs expressions when no domain-specific tool fits. Supports arithmetic, algebra, trig, matrices, and unit-aware math. |
+| `calculate(expression, variables?)` | Arbitrary mathjs expressions when no domain-specific tool fits. Supports arithmetic, algebra, trig, matrices, set ops, complex numbers, special functions — anything in mathjs (~250 functions). |
+| `list_functions(category?, search?)` | Browse the mathjs catalog. With no args: returns category index + counts. With `category`: returns that category's functions. With `search`: greps every callable name. Use this to confirm mathjs supports an operation before guessing inside `calculate`. |
 
 ### Finance (8) — Excel-compatible
 
@@ -137,10 +140,11 @@ Architecture:
 ```
 src/
   index.ts             # MCP server entry — registers all tools
-  engine.ts            # mathjs instance shared by calculate + units
+  engine.ts            # mathjs instance shared by calculate + units + discover
   helpers.ts           # tool-result wrappers (jsonOk, withToolErrors)
   tools/
     calculate.ts       # the kitchen-sink expression evaluator
+    discover.ts        # list_functions — browse the mathjs catalog
     finance.ts         # custom Excel-compat TVM math
     statistics.ts      # custom stats (sample variance, linear-interp percentiles)
     units.ts           # convert_units → mathjs unit math
