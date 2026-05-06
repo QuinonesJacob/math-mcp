@@ -1,7 +1,7 @@
 # math-mcp
 
 A Claude plugin that exposes math, statistics, finance, and unit
-conversions as **15 named MCP tools** — so Claude picks the right
+conversions as **16 named MCP tools** — so Claude picks the right
 operation from tool descriptions instead of writing expression strings
 or guessing at Python sign conventions.
 
@@ -40,7 +40,7 @@ the first session — no `pnpm install`, no compile step.
 | `calculate(expression, variables?)` | Arbitrary mathjs expressions when no domain-specific tool fits. Supports arithmetic, algebra, trig, matrices, set ops, complex numbers, special functions — anything in mathjs (~250 functions). |
 | `list_functions(category?, search?)` | Browse the mathjs catalog. With no args: returns category index + counts. With `category`: returns that category's functions. With `search`: greps every callable name. Use this to confirm mathjs supports an operation before guessing inside `calculate`. |
 
-### Finance (8) — Excel-compatible
+### Finance (9) — Excel-compatible
 
 All financial functions follow Excel/Google Sheets sign conventions:
 **outflows negative, inflows positive**.
@@ -50,11 +50,12 @@ All financial functions follow Excel/Google Sheets sign conventions:
 | `finance_pmt(rate, nper, pv, fv?, type?)` | Loan / annuity payment. `pmt(0.065/12, 360, 400000)` → -2528.27 (monthly mortgage). |
 | `finance_fv(rate, nper, pmt, pv?, type?)` | Future value of an annuity. `fv(0.07/12, 360, -500)` → ~610k. |
 | `finance_pv(rate, nper, pmt, fv?, type?)` | Present value of future cash flows. |
-| `finance_npv(rate, cashflows)` | Net present value. **First cashflow is undiscounted (period 0)**, see [convention notes](#npv-convention). |
-| `finance_irr(cashflows, guess?)` | Internal rate of return (Newton-Raphson). |
-| `finance_xirr(cashflows, dates, guess?)` | IRR for cashflows on irregular dates. |
-| `finance_nper(rate, pmt, pv, fv?, type?)` | Number of periods to pay off / accumulate. |
-| `finance_rate(nper, pmt, pv, fv?, type?, guess?)` | Solves the TVM equation for the per-period rate. |
+| `finance_npv(rate, cashflows)` | Net present value, **scipy convention** — `cashflows[0]` is undiscounted. See [NPV conventions](#npv-conventions). |
+| `finance_npv_excel(rate, cashflows)` | Net present value, **Excel `NPV()` convention** — every value discounted by ≥1 period. Use this when matching a spreadsheet. |
+| `finance_irr(cashflows, guess?)` | Internal rate of return. Newton-Raphson primary, bisection fallback. Validates cashflow sign change up front. Returns `method` field so you can spot fallback cases. |
+| `finance_xirr(cashflows, dates, guess?)` | IRR for cashflows on irregular dates. **actual/365 day count** to match Excel. ISO 8601 dates required (regex-validated). |
+| `finance_nper(rate, pmt, pv, fv?, type?)` | Number of periods to pay off / accumulate. Errors clearly if rate and pmt are both 0. |
+| `finance_rate(nper, pmt, pv, fv?, type?, guess?)` | Solves the TVM equation for the per-period rate. Newton-Raphson with **analytic** derivative (avoids the noise floor of numeric finite differences at typical monthly rates). |
 
 ### Statistics (4)
 
@@ -71,40 +72,62 @@ All financial functions follow Excel/Google Sheets sign conventions:
 |---|---|
 | `convert_units(value, from, to)` | Physical unit conversions. Length, mass, volume, temperature, time, energy, pressure, etc. |
 
-## Why named tools instead of one `calculate(expression)`?
+## Why named tools — and the trade-off
 
-LLMs choose tools based on descriptions. A single string-based
-`calculate` puts the burden on the model to:
+LLMs choose tools based on descriptions. A string-based `calculate`
+asks the model to remember mathjs syntax, recall function signatures,
+and pick the right sign convention every time. Named tools with
+structured inputs push that work into the JSON schema — Claude
+calling `finance_pmt(rate=0.065/12, nper=360, pv=400000)` gets
+argument names from the schema and the sign convention from the
+description.
 
-1. Remember the underlying DSL syntax (mathjs / Python / SymPy)
-2. Know the function signature (`pmt(rate, nper, pv)`? `pmt(pv, rate, nper)`?)
-3. Pick the right sign convention
+**This isn't a settled "one right answer" though.** A single
+discriminated-union tool — say, `finance({ op: "pmt", args: {…} })` —
+gets you most of the same schema benefits with one tool registration
+and lower system-prompt token cost. With 16 named tools, every chat
+turn pays ~1k tokens of tool descriptions whether they're used or
+not.
 
-Named tools with structured inputs and rich descriptions push that
-work into the schema. Claude calling `finance_pmt(rate=0.065/12,
-nper=360, pv=400000)` doesn't have to remember any mathjs syntax — it
-gets argument names from the schema and a description that explains
-the sign convention. Same arguments produce the same answer every
-time.
+I picked named tools because:
+- LLM tool-use evals tend to favor flat schemas over nested
+  discriminated unions (easier to satisfy correctly)
+- Tool *names* are part of the prompt — `finance_pmt` invokes the
+  concept directly; `finance({ op: "pmt" })` adds an indirection
+- For a 16-tool catalog, the token overhead is real but bounded
 
-The tradeoff: less flexibility for novel math. That's why
-`calculate` is still here as a fallback — when nothing fits, write a
-mathjs expression.
+It's a deliberate trade, not the obvious answer. If you're building a
+plugin with 50+ math operations and care about token cost,
+discriminated unions are worth considering. Reasonable people
+disagree.
 
-## NPV convention
+`calculate` is the escape hatch — when no named tool fits, write a
+mathjs expression directly.
 
-`finance_npv` uses the "include period-0 in cashflows, undiscounted"
-convention:
+## NPV conventions
+
+The two NPV tools differ in **how they handle the period-0 cashflow**:
+
+| Tool | Convention | Used by |
+|---|---|---|
+| `finance_npv` | First cashflow is **undiscounted** (period 0) | scipy, numpy_financial, most textbooks |
+| `finance_npv_excel` | Every cashflow is **discounted by ≥1 period** | Excel `NPV()`, Google Sheets `NPV()` |
+
+Same project, two ways:
 
 ```
+$10k investment, $3k/year inflow for 5 years, 10% discount rate.
+
 finance_npv(0.10, [-10000, 3000, 3000, 3000, 3000, 3000])
-// → 1372.36 (positive — project adds value at 10% discount rate)
+  → 1372.36
+
+# Excel equivalent:
+finance_npv_excel(0.10, [3000, 3000, 3000, 3000, 3000]) - 10000
+  → 1372.36
 ```
 
-This matches **scipy.optimize** and most non-Excel literature. Excel's
-`NPV()` discounts every value by one period, so Excel users
-typically write `=NPV(rate, c1:cN) + c0` to undo the discount on the
-initial outlay. This tool does the right thing in one call.
+Both yield the same answer when used correctly. Use whichever
+matches the spreadsheet or library you're cross-referencing.
 
 ## Examples
 

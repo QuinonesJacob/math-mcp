@@ -29,7 +29,7 @@ async function main(): Promise<void> {
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("[math-mcp] connected via stdio (15 tools)");
+  console.error("[math-mcp] connected via stdio (16 tools)");
 }
 
 main().catch((err) => {

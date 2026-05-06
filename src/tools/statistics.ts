@@ -11,6 +11,17 @@
  * - Median: linear interpolation for even-length arrays.
  * - Percentiles: linear interpolation between adjacent ranks (numpy/Excel
  *   PERCENTILE.INC convention).
+ *
+ * Edge cases (deliberate):
+ * - Sample variance/std are mathematically undefined for n=1 (zero
+ *   degrees of freedom). We return `null` rather than 0 to avoid the
+ *   "looks like the data is constant" mis-read. A `note` field is
+ *   added to the result so consumers see why.
+ * - Pearson r returns `NaN` when one of the series is constant
+ *   (denominator is 0). The result still includes stdX and stdY so the
+ *   caller can detect which series is degenerate.
+ * - Linear regression's residual standard error needs n-2 degrees of
+ *   freedom, so it returns `NaN` for n=2 (exact fit through 2 points).
  */
 
 import { z } from "zod";
@@ -20,7 +31,7 @@ import { jsonOk, withToolErrors } from "../helpers.js";
 export function registerStatisticsTools(server: McpServer): void {
   server.tool(
     "stats_summary",
-    "Compute a one-shot summary of a numeric dataset: count, sum, mean, median, sample standard deviation (n-1 denominator), variance, min, and max. Returns all eight values in one call so Claude doesn't have to chain individual stat lookups. Sample variance matches Excel's STDEV.S / VAR.S.",
+    "Compute a one-shot summary of a numeric dataset: count, sum, mean, median, sample standard deviation (n-1 denominator), variance, min, and max. Returns all values in one call so Claude doesn't have to chain individual stat lookups. Sample variance matches Excel's STDEV.S / VAR.S. **For n=1**, std and variance are returned as `null` (mathematically undefined with zero degrees of freedom) and a `note` field explains why.",
     {
       values: z
         .array(z.number())
@@ -52,7 +63,7 @@ export function registerStatisticsTools(server: McpServer): void {
 
   server.tool(
     "stats_correlation",
-    "Pearson correlation coefficient between two equal-length numeric series. Returns r in [-1, 1] plus n and the means / std devs of each series. Use this when you have paired observations (x[i], y[i]) and want to know how linearly they move together.",
+    "Pearson correlation coefficient between two equal-length numeric series. Returns r in [-1, 1] plus n and the means / std devs of each series. Use this when you have paired observations (x[i], y[i]) and want to know how linearly they move together. **Edge case:** if either series is constant (zero variance), r is `NaN` (correlation is undefined). Check stdX and stdY in the result if you need to detect that.",
     {
       x: z.array(z.number()).min(2),
       y: z.array(z.number()).min(2),
@@ -69,7 +80,7 @@ export function registerStatisticsTools(server: McpServer): void {
 
   server.tool(
     "stats_linear_regression",
-    "Ordinary least-squares linear regression of y on x. Returns slope, intercept, r² (coefficient of determination), n, and the residual standard error. Use this for trend lines and simple predictive fits — for anything multivariable, fall back to `calculate` or a real stats environment.",
+    "Ordinary least-squares linear regression of y on x. Returns slope, intercept, r² (coefficient of determination), n, and the residual standard error. Use this for trend lines and simple predictive fits — for anything multivariable, fall back to `calculate` or a real stats environment. **Edge cases:** if all x values are identical, slope is `NaN` (vertical line — not a function of x). For n=2 the line passes through both points exactly, so residual_std_error is `NaN` (zero residual degrees of freedom).",
     {
       x: z.array(z.number()).min(2),
       y: z.array(z.number()).min(2),
@@ -87,25 +98,49 @@ export function registerStatisticsTools(server: McpServer): void {
 
 /* ---------- pure stat helpers ---------- */
 
-function summarize(v: number[]) {
+interface Summary {
+  count: number;
+  sum: number;
+  mean: number;
+  median: number;
+  std: number | null;
+  variance: number | null;
+  min: number;
+  max: number;
+  note?: string;
+}
+
+function summarize(v: number[]): Summary {
   const n = v.length;
   const sorted = [...v].sort((a, b) => a - b);
   const sum = v.reduce((a, b) => a + b, 0);
   const mean = sum / n;
-  const variance =
-    n > 1
-      ? v.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)
-      : 0;
-  return {
+
+  let variance: number | null;
+  let std: number | null;
+  let note: string | undefined;
+  if (n > 1) {
+    variance = v.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1);
+    std = Math.sqrt(variance);
+  } else {
+    variance = null;
+    std = null;
+    note =
+      "n=1: sample variance and std are undefined (zero degrees of freedom). Pass at least 2 values for a meaningful spread estimate.";
+  }
+
+  const result: Summary = {
     count: n,
     sum,
     mean,
     median: percentile(sorted, 50),
-    std: Math.sqrt(variance),
+    std,
     variance,
     min: sorted[0]!,
     max: sorted[n - 1]!,
   };
+  if (note) result.note = note;
+  return result;
 }
 
 /** Linear-interpolation percentile (numpy default / Excel PERCENTILE.INC). */
@@ -158,7 +193,7 @@ function linearRegression(x: number[], y: number[]) {
   }
   const slope = sxx === 0 ? NaN : sxy / sxx;
   const intercept = meanY - slope * meanX;
-  // r² = explained variance / total variance
+  // r² = 1 - SSres/SStot
   let ssTot = 0;
   let ssRes = 0;
   for (let i = 0; i < n; i++) {

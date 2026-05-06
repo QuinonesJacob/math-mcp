@@ -1,7 +1,7 @@
 {
   "name": "math-mcp",
   "version": "0.1.0",
-  "description": "Math + finance MCP server. 15 named tools: Excel-compatible financial functions, statistics, unit conversions, arbitrary expression evaluation, and a list_functions discovery tool for browsing the mathjs catalog (~250 functions reachable via `calculate`).",
+  "description": "Math + finance MCP server. 16 named tools: Excel-compatible financial functions (with Newton+bisection IRR/XIRR and analytic-derivative RATE), statistics, unit conversions, arbitrary expression evaluation, and a list_functions discovery tool for browsing the mathjs catalog (~250 functions reachable via `calculate`).",
   "type": "module",
   "main": "dist/index.js",
   "bin": {

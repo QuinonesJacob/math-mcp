@@ -64847,6 +64847,17 @@ function create(factories, config3) {
 
 // src/engine.ts
 var math = create(all);
+math.import(
+  {
+    import: function() {
+      throw new Error("import() is disabled in math-mcp expressions.");
+    },
+    createUnit: function() {
+      throw new Error("createUnit() is disabled in math-mcp expressions.");
+    }
+  },
+  { override: true }
+);
 
 // src/helpers.ts
 function jsonOk(value) {
@@ -65160,6 +65171,12 @@ function registerDiscoverTool(server) {
 
 // src/tools/finance.ts
 var TYPE_FLAG = external_exports.union([external_exports.literal(0), external_exports.literal(1)]).optional();
+var ISO_DATE = external_exports.string().regex(
+  /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/,
+  {
+    message: "expected ISO 8601 date (YYYY-MM-DD or full datetime); got something else"
+  }
+);
 function registerFinanceTools(server) {
   server.tool(
     "finance_pmt",
@@ -65211,48 +65228,66 @@ function registerFinanceTools(server) {
   );
   server.tool(
     "finance_npv",
-    "Net present value of a cashflow series at a fixed discount rate. Cashflows[0] is the period-0 outlay, NOT discounted; cashflows[1] is discounted by 1+rate, cashflows[2] by (1+rate)^2, etc. Use a positive number for inflows and negative for outflows. Example: $10k investment returning $3k/year for 5y at 10% \u2192 finance_npv(0.10, [-10000, 3000, 3000, 3000, 3000, 3000]) returns about 1372 (project adds value). Note: differs from Excel's NPV() which discounts every value \u2014 see CLAUDE.md.",
+    "Net present value (scipy / numpy_financial convention). cashflows[0] is the period-0 outlay, NOT discounted; cashflows[1] is discounted by 1+rate, cashflows[2] by (1+rate)^2, etc. Use a positive number for inflows and negative for outflows. Example: $10k investment returning $3k/year for 5y at 10% \u2192 finance_npv(0.10, [-10000, 3000, 3000, 3000, 3000, 3000]) returns about 1372 (project adds value). For literal Excel NPV() behavior, use `finance_npv_excel` instead.",
     {
       rate: external_exports.number().describe("Per-period discount rate (decimal)."),
-      cashflows: external_exports.array(external_exports.number()).min(1).describe("Cash flows starting at period 0.")
+      cashflows: external_exports.array(external_exports.number()).min(1).describe("Cash flows starting at period 0 (undiscounted).")
     },
     withToolErrors(async ({ rate, cashflows }) => {
       const value = npv(rate, cashflows);
-      return jsonOk({ value, inputs: { rate, cashflows } });
+      return jsonOk({ value, inputs: { rate, cashflows }, convention: "scipy" });
+    })
+  );
+  server.tool(
+    "finance_npv_excel",
+    "Net present value matching Excel's NPV() exactly. EVERY cashflow is discounted by at least one period \u2014 cashflows[0] is divided by (1+rate), cashflows[1] by (1+rate)^2, etc. If your project has a period-0 initial investment, do NOT pass it as cashflows[0]; either subtract it from the result or use `finance_npv` (which treats cashflows[0] as undiscounted). Example: =NPV(0.10, 3000, 3000, 3000, 3000, 3000) - 10000 in Excel \u2192 finance_npv_excel(0.10, [3000, 3000, 3000, 3000, 3000]) - 10000 here.",
+    {
+      rate: external_exports.number(),
+      cashflows: external_exports.array(external_exports.number()).min(1).describe("Cash flows for periods 1..N (each discounted).")
+    },
+    withToolErrors(async ({ rate, cashflows }) => {
+      const value = npvExcel(rate, cashflows);
+      return jsonOk({ value, inputs: { rate, cashflows }, convention: "excel" });
     })
   );
   server.tool(
     "finance_irr",
-    "Internal rate of return: the discount rate at which the NPV of the cashflow series equals zero. Cashflows must contain at least one positive and one negative value. Newton-Raphson solver, defaults to a 0.1 starting guess. Returns the rate plus the iteration count for diagnostics. Throws if no convergence within 100 iterations.",
+    "Internal rate of return: the discount rate at which the NPV of the cashflow series equals zero. Cashflows MUST contain at least one positive and one negative value (validated up front). Solver: tries Newton-Raphson from your `guess`; falls back to bisection on a bracketed interval if Newton diverges. Returns `method: 'newton' | 'bisection'` so you can spot ambiguous series. For cashflows with multiple sign changes, multiple roots may exist \u2014 the solver returns one of them, not necessarily the economically meaningful one.",
     {
       cashflows: external_exports.array(external_exports.number()).min(2),
       guess: external_exports.number().optional().describe("Initial guess (default 0.1).")
     },
     withToolErrors(async ({ cashflows, guess = 0.1 }) => {
-      const { rate, iterations } = irr(cashflows, guess);
-      return jsonOk({ value: rate, iterations, inputs: { cashflows, guess } });
+      const result = irr(cashflows, guess);
+      return jsonOk({
+        value: result.rate,
+        iterations: result.iterations,
+        method: result.method,
+        inputs: { cashflows, guess }
+      });
     })
   );
   server.tool(
     "finance_xirr",
-    "IRR for cashflows on irregular dates (vs. finance_irr's evenly-spaced periods). Pass dates as ISO strings; the first date is the reference point. Used for real-world portfolios where deposits and withdrawals don't land on tidy intervals.",
+    "IRR for cashflows on irregular dates (vs. finance_irr's evenly-spaced periods). Pass dates as ISO 8601 strings (YYYY-MM-DD or full datetime); the first date is the reference point. Day-count basis is actual/365 to match Excel's documented XIRR. Same Newton-then-bisection solver as finance_irr.",
     {
       cashflows: external_exports.array(external_exports.number()).min(2),
-      dates: external_exports.array(external_exports.string()).min(2).describe("ISO date strings, same length as cashflows."),
+      dates: external_exports.array(ISO_DATE).min(2).describe("ISO 8601 date strings, same length as cashflows."),
       guess: external_exports.number().optional()
     },
     withToolErrors(async ({ cashflows, dates, guess = 0.1 }) => {
-      const { rate, iterations } = xirr(cashflows, dates, guess);
+      const result = xirr(cashflows, dates, guess);
       return jsonOk({
-        value: rate,
-        iterations,
+        value: result.rate,
+        iterations: result.iterations,
+        method: result.method,
         inputs: { cashflows, dates, guess }
       });
     })
   );
   server.tool(
     "finance_nper",
-    "Excel-compatible NPER: number of periods needed to pay off a loan or reach a savings target. Example: paying $200/month into a 5% account starting from $10k \u2192 finance_nper(0.05/12, -200, 10000) returns about 56 months.",
+    "Excel-compatible NPER: number of periods needed to pay off a loan or reach a savings target. Example: paying $200/month into a 5% account starting from $10k \u2192 finance_nper(0.05/12, -200, 10000) returns about 56 months. Validates that rate and pmt are not both zero (no payment with no growth \u2192 no progress).",
     {
       rate: external_exports.number(),
       pmt: external_exports.number(),
@@ -65270,7 +65305,7 @@ function registerFinanceTools(server) {
   );
   server.tool(
     "finance_rate",
-    "Excel-compatible RATE: solves the TVM equation for the per-period interest rate, given everything else. Newton-Raphson solver. Use this to back out an effective rate from a known payment schedule.",
+    "Excel-compatible RATE: solves the TVM equation for the per-period interest rate, given everything else. Newton-Raphson with an analytic derivative (not a numeric finite difference \u2014 important because typical monthly rates of ~0.005 are below the noise floor of h=1e-7 numeric diffs). Use this to back out an effective rate from a known payment schedule.",
     {
       nper: external_exports.number().int().positive(),
       pmt: external_exports.number(),
@@ -65326,14 +65361,19 @@ function pv(rate, nper2, pmtAmount, fvAmount, type) {
 }
 function nper(rate, pmtAmount, pvAmount, fvAmount, type) {
   if (rate === 0) {
+    if (pmtAmount === 0) {
+      throw new Error(
+        "finance_nper: rate and pmt cannot both be zero \u2014 there's no growth and no payment, so the target is unreachable."
+      );
+    }
     return -(pvAmount + fvAmount) / pmtAmount;
   }
   const adjPmt = pmtAmount * (1 + rate * type);
   const numer = adjPmt - fvAmount * rate;
   const denom = adjPmt + pvAmount * rate;
-  if (numer / denom <= 0) {
+  if (denom === 0 || numer / denom <= 0) {
     throw new Error(
-      "nper has no real solution for the given inputs \u2014 check signs (outflows should be negative)."
+      "finance_nper has no real solution for the given inputs \u2014 check signs (outflows should be negative)."
     );
   }
   return Math.log(numer / denom) / Math.log(1 + rate);
@@ -65345,93 +65385,200 @@ function npv(rate, cashflows) {
   }
   return total;
 }
-function irr(cashflows, guess, maxIter = 100, tol = 1e-7) {
-  let r = guess;
-  for (let i = 0; i < maxIter; i++) {
-    let f = 0;
-    let df = 0;
-    for (let t = 0; t < cashflows.length; t++) {
-      const denom = Math.pow(1 + r, t);
-      f += cashflows[t] / denom;
-      df += -t * cashflows[t] / Math.pow(1 + r, t + 1);
-    }
-    if (Math.abs(f) < tol) return { rate: r, iterations: i };
-    if (df === 0) break;
-    const next = r - f / df;
-    if (!Number.isFinite(next)) break;
-    r = next;
+function npvExcel(rate, cashflows) {
+  let total = 0;
+  for (let i = 0; i < cashflows.length; i++) {
+    total += cashflows[i] / Math.pow(1 + rate, i + 1);
   }
-  throw new Error(
-    `IRR did not converge within ${maxIter} iterations (last estimate: ${r}). Try a different guess.`
-  );
+  return total;
 }
-function xirr(cashflows, dates, guess, maxIter = 100, tol = 1e-7) {
+function irr(cashflows, guess) {
+  validateSignChange(cashflows, "finance_irr");
+  const f = (r) => {
+    let total = 0;
+    for (let t = 0; t < cashflows.length; t++) {
+      total += cashflows[t] / Math.pow(1 + r, t);
+    }
+    return total;
+  };
+  const df = (r) => {
+    let total = 0;
+    for (let t = 1; t < cashflows.length; t++) {
+      total -= t * cashflows[t] / Math.pow(1 + r, t + 1);
+    }
+    return total;
+  };
+  return solveRoot(f, df, guess, "finance_irr");
+}
+function xirr(cashflows, dates, guess) {
   if (cashflows.length !== dates.length) {
     throw new Error(
       `cashflows and dates must have the same length (got ${cashflows.length} and ${dates.length})`
     );
   }
-  const t0 = new Date(dates[0]).getTime();
+  validateSignChange(cashflows, "finance_xirr");
+  const t0 = Date.parse(dates[0]);
   if (Number.isNaN(t0)) {
-    throw new Error(`invalid first date: ${dates[0]}`);
+    throw new Error(`finance_xirr: invalid first date: ${dates[0]}`);
   }
   const yearFractions = [];
   for (let i = 0; i < dates.length; i++) {
-    const t = new Date(dates[i]).getTime();
+    const t = Date.parse(dates[i]);
     if (Number.isNaN(t)) {
-      throw new Error(`invalid date at index ${i}: ${dates[i]}`);
+      throw new Error(
+        `finance_xirr: invalid date at index ${i}: ${dates[i]}`
+      );
     }
-    yearFractions.push((t - t0) / (365.25 * 86400 * 1e3));
+    yearFractions.push((t - t0) / (365 * 86400 * 1e3));
   }
-  let r = guess;
-  for (let i = 0; i < maxIter; i++) {
-    let f = 0;
-    let df = 0;
+  const f = (r) => {
+    let total = 0;
+    for (let k = 0; k < cashflows.length; k++) {
+      total += cashflows[k] / Math.pow(1 + r, yearFractions[k]);
+    }
+    return total;
+  };
+  const df = (r) => {
+    let total = 0;
     for (let k = 0; k < cashflows.length; k++) {
       const t = yearFractions[k];
-      f += cashflows[k] / Math.pow(1 + r, t);
-      df += -t * cashflows[k] / Math.pow(1 + r, t + 1);
+      if (t === 0) continue;
+      total -= t * cashflows[k] / Math.pow(1 + r, t + 1);
     }
-    if (Math.abs(f) < tol) return { rate: r, iterations: i };
-    if (df === 0) break;
-    const next = r - f / df;
-    if (!Number.isFinite(next)) break;
-    r = next;
-  }
-  throw new Error(
-    `XIRR did not converge within ${maxIter} iterations (last estimate: ${r}). Try a different guess.`
-  );
+    return total;
+  };
+  return solveRoot(f, df, guess, "finance_xirr");
 }
 function rate_(nperVal, pmtAmount, pvAmount, fvAmount, type, guess, maxIter = 100, tol = 1e-7) {
   const tvmF = (r2) => {
     if (Math.abs(r2) < 1e-14) {
       return pvAmount + pmtAmount * nperVal + fvAmount;
     }
-    const pvif = Math.pow(1 + r2, nperVal);
-    const annuity = (pvif - 1) / r2 * (1 + r2 * type);
-    return pvAmount * pvif + pmtAmount * annuity + fvAmount;
+    const A = Math.pow(1 + r2, nperVal);
+    const annuity = (A - 1) / r2 * (1 + r2 * type);
+    return pvAmount * A + pmtAmount * annuity + fvAmount;
+  };
+  const tvmDf = (r2) => {
+    if (Math.abs(r2) < 1e-14) {
+      return pvAmount * nperVal + pmtAmount * nperVal * type + pmtAmount * nperVal * (nperVal - 1) / 2;
+    }
+    const A = Math.pow(1 + r2, nperVal);
+    const dA = nperVal * Math.pow(1 + r2, nperVal - 1);
+    const C = (A - 1) / r2;
+    const dC = (r2 * dA - (A - 1)) / (r2 * r2);
+    const B = 1 + r2 * type;
+    return pvAmount * dA + pmtAmount * (B * dC + C * type);
   };
   let r = guess;
-  const h = 1e-7;
   for (let i = 0; i < maxIter; i++) {
     const f = tvmF(r);
     if (Math.abs(f) < tol) return { rate: r, iterations: i };
-    const df = (tvmF(r + h) - f) / h;
+    const df = tvmDf(r);
     if (df === 0) break;
     const next = r - f / df;
     if (!Number.isFinite(next)) break;
     r = next;
   }
   throw new Error(
-    `rate did not converge within ${maxIter} iterations (last estimate: ${r}). Try a different guess.`
+    `finance_rate did not converge within ${maxIter} iterations (last estimate: ${r}). Try a different guess.`
   );
+}
+function validateSignChange(cashflows, toolName) {
+  let hasPositive = false;
+  let hasNegative = false;
+  for (const cf of cashflows) {
+    if (cf > 0) hasPositive = true;
+    else if (cf < 0) hasNegative = true;
+    if (hasPositive && hasNegative) return;
+  }
+  throw new Error(
+    `${toolName}: cashflows must contain at least one positive and one negative value (got all ${hasPositive ? "positive" : "negative"} / zero). Without a sign change there is no IRR to solve for.`
+  );
+}
+function solveRoot(f, df, guess, toolName, maxIter = 100, tol = 1e-7) {
+  let r = guess;
+  for (let i = 0; i < maxIter; i++) {
+    const fv2 = f(r);
+    if (Number.isFinite(fv2) && Math.abs(fv2) < tol) {
+      return { rate: r, iterations: i, method: "newton" };
+    }
+    const dfv = df(r);
+    if (!Number.isFinite(fv2) || !Number.isFinite(dfv) || dfv === 0) break;
+    const next = r - fv2 / dfv;
+    if (!Number.isFinite(next) || next <= -1) break;
+    r = next;
+  }
+  const bracket = findBracket(f);
+  if (!bracket) {
+    throw new Error(
+      `${toolName}: Newton-Raphson did not converge from guess ${guess} and no bracketing interval was found in [-0.99, 100]. The cashflows may have multiple roots, no real root, or be ill-conditioned.`
+    );
+  }
+  return bisect(f, bracket[0], bracket[1], maxIter, tol);
+}
+function findBracket(f) {
+  const probes = [
+    -0.99,
+    -0.75,
+    -0.5,
+    -0.25,
+    -0.1,
+    -0.05,
+    -0.01,
+    0,
+    0.01,
+    0.05,
+    0.1,
+    0.15,
+    0.2,
+    0.3,
+    0.5,
+    1,
+    2,
+    5,
+    10,
+    25,
+    100
+  ];
+  for (let i = 0; i < probes.length - 1; i++) {
+    const a = probes[i];
+    const b = probes[i + 1];
+    const fa = f(a);
+    const fb = f(b);
+    if (Number.isFinite(fa) && Number.isFinite(fb) && fa * fb < 0) {
+      return [a, b];
+    }
+  }
+  return null;
+}
+function bisect(f, aIn, bIn, maxIter, tol) {
+  let a = aIn;
+  let b = bIn;
+  let fa = f(a);
+  for (let i = 0; i < maxIter; i++) {
+    const mid = (a + b) / 2;
+    const fmid = f(mid);
+    if (!Number.isFinite(fmid)) {
+      throw new Error(`bisection: f(${mid}) is not finite`);
+    }
+    if (Math.abs(fmid) < tol || (b - a) / 2 < tol) {
+      return { rate: mid, iterations: i, method: "bisection" };
+    }
+    if (fa * fmid < 0) {
+      b = mid;
+    } else {
+      a = mid;
+      fa = fmid;
+    }
+  }
+  return { rate: (a + b) / 2, iterations: maxIter, method: "bisection" };
 }
 
 // src/tools/statistics.ts
 function registerStatisticsTools(server) {
   server.tool(
     "stats_summary",
-    "Compute a one-shot summary of a numeric dataset: count, sum, mean, median, sample standard deviation (n-1 denominator), variance, min, and max. Returns all eight values in one call so Claude doesn't have to chain individual stat lookups. Sample variance matches Excel's STDEV.S / VAR.S.",
+    "Compute a one-shot summary of a numeric dataset: count, sum, mean, median, sample standard deviation (n-1 denominator), variance, min, and max. Returns all values in one call so Claude doesn't have to chain individual stat lookups. Sample variance matches Excel's STDEV.S / VAR.S. **For n=1**, std and variance are returned as `null` (mathematically undefined with zero degrees of freedom) and a `note` field explains why.",
     {
       values: external_exports.array(external_exports.number()).min(1).describe("Numeric dataset. At least one value required.")
     },
@@ -65455,7 +65602,7 @@ function registerStatisticsTools(server) {
   );
   server.tool(
     "stats_correlation",
-    "Pearson correlation coefficient between two equal-length numeric series. Returns r in [-1, 1] plus n and the means / std devs of each series. Use this when you have paired observations (x[i], y[i]) and want to know how linearly they move together.",
+    "Pearson correlation coefficient between two equal-length numeric series. Returns r in [-1, 1] plus n and the means / std devs of each series. Use this when you have paired observations (x[i], y[i]) and want to know how linearly they move together. **Edge case:** if either series is constant (zero variance), r is `NaN` (correlation is undefined). Check stdX and stdY in the result if you need to detect that.",
     {
       x: external_exports.array(external_exports.number()).min(2),
       y: external_exports.array(external_exports.number()).min(2)
@@ -65471,7 +65618,7 @@ function registerStatisticsTools(server) {
   );
   server.tool(
     "stats_linear_regression",
-    "Ordinary least-squares linear regression of y on x. Returns slope, intercept, r\xB2 (coefficient of determination), n, and the residual standard error. Use this for trend lines and simple predictive fits \u2014 for anything multivariable, fall back to `calculate` or a real stats environment.",
+    "Ordinary least-squares linear regression of y on x. Returns slope, intercept, r\xB2 (coefficient of determination), n, and the residual standard error. Use this for trend lines and simple predictive fits \u2014 for anything multivariable, fall back to `calculate` or a real stats environment. **Edge cases:** if all x values are identical, slope is `NaN` (vertical line \u2014 not a function of x). For n=2 the line passes through both points exactly, so residual_std_error is `NaN` (zero residual degrees of freedom).",
     {
       x: external_exports.array(external_exports.number()).min(2),
       y: external_exports.array(external_exports.number()).min(2)
@@ -65491,17 +65638,29 @@ function summarize(v) {
   const sorted = [...v].sort((a, b) => a - b);
   const sum2 = v.reduce((a, b) => a + b, 0);
   const mean = sum2 / n;
-  const variance = n > 1 ? v.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1) : 0;
-  return {
+  let variance;
+  let std;
+  let note;
+  if (n > 1) {
+    variance = v.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1);
+    std = Math.sqrt(variance);
+  } else {
+    variance = null;
+    std = null;
+    note = "n=1: sample variance and std are undefined (zero degrees of freedom). Pass at least 2 values for a meaningful spread estimate.";
+  }
+  const result = {
     count: n,
     sum: sum2,
     mean,
     median: percentile(sorted, 50),
-    std: Math.sqrt(variance),
+    std,
     variance,
     min: sorted[0],
     max: sorted[n - 1]
   };
+  if (note) result.note = note;
+  return result;
 }
 function percentile(sorted, p) {
   const n = sorted.length;
@@ -65605,7 +65764,7 @@ async function main() {
   registerUnitsTool(server);
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("[math-mcp] connected via stdio (15 tools)");
+  console.error("[math-mcp] connected via stdio (16 tools)");
 }
 main().catch((err) => {
   console.error("[math-mcp] fatal:", err);

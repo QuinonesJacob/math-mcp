@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "math-mcp",
   "version": "0.1.0",
-  "description": "Math + finance MCP server. 15 named tools — Excel-compatible PMT/FV/PV/NPV/IRR/XIRR, statistics, unit conversion, arbitrary expression evaluation, and a list_functions discovery tool for browsing the underlying mathjs catalog. Tool-level descriptions guide Claude to pick the right operation deterministically.",
+  "description": "Math + finance MCP server. 16 named tools — Excel-compatible PMT/FV/PV/NPV (scipy + Excel conventions)/IRR/XIRR/NPER/RATE, statistics, unit conversion, arbitrary expression evaluation, and a list_functions discovery tool for browsing the underlying mathjs catalog. Tool-level descriptions guide Claude to pick the right operation deterministically. IRR/XIRR use a Newton+bisection hybrid solver; finance_rate uses an analytic derivative.",
   "author": {
     "name": "Jacob Q",
     "url": "https://github.com/QuinonesJacob"

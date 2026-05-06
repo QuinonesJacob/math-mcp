@@ -1,11 +1,24 @@
 # Project: math-mcp
 
 A Claude plugin exposing math, finance, statistics, and unit
-conversions as **15 named MCP tools**. Excel-compatible TVM math is
+conversions as **16 named MCP tools**. Excel-compatible TVM math is
 the differentiator — LLMs routinely flip sign conventions when asked
 to write financial calcs from scratch. `list_functions` is the
 discovery tool that lets Claude browse the mathjs catalog before
 guessing inside `calculate`.
+
+Solver design: IRR / XIRR validate cashflow sign change up front,
+then try Newton-Raphson with the user's guess; if Newton fails to
+converge or diverges, they fall back to bisection on a bracketed
+interval. The result includes which method actually converged.
+finance_rate uses an analytic derivative for Newton-Raphson (numeric
+finite differences with h=1e-7 are noisy at typical monthly rates of
+~0.005).
+
+Sandbox: `engine.ts` disables mathjs's `import()` and `createUnit()`
+extension hooks at startup. They aren't part of normal math
+evaluation, and disabling them keeps the surface minimal in case a
+hostile expression sneaks in via prompt injection.
 
 Distributed as part of [QuinonesJacob/claude-plugins](https://github.com/QuinonesJacob/claude-plugins).
 
@@ -21,10 +34,10 @@ Distributed as part of [QuinonesJacob/claude-plugins](https://github.com/Quinone
 Claude (Code / Desktop / Cowork)  ──stdio──►  dist/index.js (bundled)
                                                   │
                                                   ▼
-                                              15 tools:
+                                              16 tools:
                                                 calculate
                                                 list_functions
-                                                finance_pmt / fv / pv / npv / irr / xirr / nper / rate
+                                                finance_pmt / fv / pv / npv / npv_excel / irr / xirr / nper / rate
                                                 stats_summary / percentiles / correlation / linear_regression
                                                 convert_units
 ```
@@ -96,7 +109,7 @@ users get the old behavior with no error.
 ```bash
 pnpm build
 node --check dist/index.js                     # syntax check
-timeout 2 node dist/index.js 2>&1 | head -3    # should print "[math-mcp] connected via stdio (15 tools)" then time out (server waiting for stdio)
+timeout 2 node dist/index.js 2>&1 | head -3    # should print "[math-mcp] connected via stdio (16 tools)" then time out (server waiting for stdio)
 ```
 
 For real tool-call testing, use the MCP Inspector or invoke through
