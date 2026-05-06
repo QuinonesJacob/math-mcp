@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Build state (dist IS committed — plugin install runs from it)
+*.tsbuildinfo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Logs
+*.log

@@ -1,0 +1,37 @@
+{
+  "name": "math-mcp",
+  "version": "0.1.0",
+  "description": "Math + finance MCP server. Excel-compatible financial functions, statistics, unit conversions, and arbitrary expression evaluation — exposed as named tools so Claude picks the right operation deterministically.",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "math-mcp": "dist/index.js"
+  },
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "typecheck": "tsc --noEmit",
+    "dev": "node esbuild.config.mjs && node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "mathjs": "^13.0.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.5.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/QuinonesJacob/math-mcp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/QuinonesJacob/math-mcp.git"
+  }
+}
